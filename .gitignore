@@ -1,2 +1,5 @@
 .build/
 build/
+dist/
+*.p12
+sparkle.key

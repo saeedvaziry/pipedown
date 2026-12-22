@@ -1,12 +1,17 @@
 import AppKit
 import AVFAudio
 import ServiceManagement
+import Sparkle
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let muter = InputMuter()
     private lazy var watcher = PressWatcher { [weak self] in self?.toggle() }
     private let hud = HUD()
     private let bannerBlocker = BannerBlocker()
+    /// Local builds have no update key, so they do not check for updates.
+    private let updater: SPUStandardUpdaterController? = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") == nil
+        ? nil
+        : SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     private var statusItem: NSStatusItem?
     private var timer: Timer?
     private var signals: [DispatchSourceSignal] = []
@@ -124,6 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Open at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
         add(menu, "Hide Menu Bar Icon", #selector(hideIcon)).toolTip = "Open AirPod Mute again to bring it back."
         menu.addItem(.separator())
+        if let updater {
+            let item = menu.addItem(withTitle: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+            item.target = updater
+        }
         add(menu, "Quit AirPod Mute", #selector(quit))
     }
 

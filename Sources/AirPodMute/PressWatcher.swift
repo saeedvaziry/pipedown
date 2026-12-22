@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-let log = Logger(subsystem: "local.airpodmute", category: "app")
+let log = Logger(subsystem: "com.saeed.airpodmute", category: "app")
 
 /// Detects AirPods mute presses that the app using the microphone could not handle.
 ///
