@@ -43,8 +43,8 @@ jobs:
             echo "APP_VERSION=$VERSION"
             echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER"
             echo "TAG=v$VERSION"
-            echo "ZIP=AirPodMute-$VERSION.zip"
-            echo "DMG=AirPodMute-$VERSION.dmg"
+            echo "ZIP=PipeDown-$VERSION.zip"
+            echo "DMG=PipeDown-$VERSION.dmg"
           } >> "$GITHUB_ENV"
 
       - name: Check credentials
@@ -105,17 +105,17 @@ jobs:
             fi
           }
           cd dist
-          ditto -c -k --keepParent "AirPod Mute.app" "$ZIP"
+          ditto -c -k --keepParent "PipeDown.app" "$ZIP"
           notarize "$ZIP"
-          xcrun stapler staple "AirPod Mute.app"
-          spctl --assess --type exec --verbose=2 "AirPod Mute.app"
+          xcrun stapler staple "PipeDown.app"
+          spctl --assess --type exec --verbose=2 "PipeDown.app"
           rm "$ZIP"
-          ditto -c -k --keepParent "AirPod Mute.app" "$ZIP"
+          ditto -c -k --keepParent "PipeDown.app" "$ZIP"
 
           mkdir "$RUNNER_TEMP/dmg"
-          ditto "AirPod Mute.app" "$RUNNER_TEMP/dmg/AirPod Mute.app"
+          ditto "PipeDown.app" "$RUNNER_TEMP/dmg/PipeDown.app"
           ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
-          hdiutil create -volname "AirPod Mute" -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "$DMG"
+          hdiutil create -volname "PipeDown" -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "$DMG"
           codesign --sign "$SIGN_IDENTITY" --timestamp "$DMG"
           notarize "$DMG"
           xcrun stapler staple "$DMG"
@@ -142,7 +142,7 @@ jobs:
         run: |
           cd dist
           gh release create "$TAG" "$DMG" "$ZIP" appcast.xml \
-            --title "AirPod Mute $APP_VERSION" --target "$GITHUB_SHA" --generate-notes
+            --title "PipeDown $APP_VERSION" --target "$GITHUB_SHA" --generate-notes
 
       - name: Remove the keychain
         if: always()

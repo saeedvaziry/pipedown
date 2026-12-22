@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds "dist/AirPod Mute.app" for Apple silicon and Intel.
+# Builds "dist/PipeDown.app" for Apple silicon and Intel.
 #
 #   APP_VERSION            version to show, default 0.0.0
 #   BUILD_NUMBER           must go up with each release, default 1
@@ -9,8 +9,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="dist/AirPod Mute.app"
-FEED_URL="${SPARKLE_FEED_URL:-https://github.com/saeedvaziry/airpods-mute/releases/latest/download/appcast.xml}"
+APP="dist/PipeDown.app"
+FEED_URL="${SPARKLE_FEED_URL:-https://github.com/saeedvaziry/pipedown/releases/latest/download/appcast.xml}"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ { print $2; exit }')"
     SIGN_IDENTITY="${SIGN_IDENTITY:--}"
@@ -22,7 +22,7 @@ BIN_DIR="$("${BUILD[@]}" --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
-cp "$BIN_DIR/AirPodMute" "$APP/Contents/MacOS/"
+cp "$BIN_DIR/PipeDown" "$APP/Contents/MacOS/"
 cp assets/AppIcon.icns "$APP/Contents/Resources/"
 ditto .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework \
     "$APP/Contents/Frameworks/Sparkle.framework"

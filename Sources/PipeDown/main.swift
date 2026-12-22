@@ -127,13 +127,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         banner.state = hidesBanner && BannerBlocker.isAllowed ? .on : .off
         banner.toolTip = "Opens the microphone during calls, so macOS does not show “Cannot Control Mic with AirPods”. No audio is kept."
         add(menu, "Open at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
-        add(menu, "Hide Menu Bar Icon", #selector(hideIcon)).toolTip = "Open AirPod Mute again to bring it back."
+        add(menu, "Hide Menu Bar Icon", #selector(hideIcon)).toolTip = "Open PipeDown again to bring it back."
         menu.addItem(.separator())
         if let updater {
             let item = menu.addItem(withTitle: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
             item.target = updater
         }
-        add(menu, "Quit AirPod Mute", #selector(quit))
+        add(menu, "Quit PipeDown", #selector(quit))
     }
 
     @discardableResult
@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func hideIcon() {
         iconHidden = true
-        hud.show("Open AirPod Mute again to show the icon", symbol: "menubar.rectangle", color: .labelColor)
+        hud.show("Open PipeDown again to show the icon", symbol: "menubar.rectangle", color: .labelColor)
     }
 
     @objc private func quit() { NSApp.terminate(nil) }

@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="assets/logo.png" width="128" height="128" alt="AirPod Mute logo">
+  <img src="assets/logo.png" width="128" height="128" alt="PipeDown logo">
 </p>
 
-<h1 align="center">AirPod Mute</h1>
+<h1 align="center">PipeDown</h1>
 
-<p align="center">Press your AirPods stem to mute your Mac's mic, in any app.</p>
+<p align="center">Squeeze your AirPods stem to shut your Mac's mic up, in any app.</p>
 
 ## Why
 
-The AirPods mute button works only in apps that support it. In the others, macOS says "Cannot Control Mic with AirPods" and you stay live. AirPod Mute catches that press and mutes every microphone on your Mac.
+The AirPods mute button works only in apps that support it. In the others, macOS says "Cannot Control Mic with AirPods" and you stay live. PipeDown catches that press and mutes every microphone on your Mac.
 
 ## Install
 
-[Download the latest release](https://github.com/saeedvaziry/airpods-mute/releases/latest) and move the app to Applications. It updates itself.
+[Download the latest release](https://github.com/saeedvaziry/pipedown/releases/latest) and move the app to Applications. It updates itself.
 
 Needs macOS 14 or later and an administrator account. Allow microphone access when asked: it hides the macOS warning, and no audio is recorded.
 
@@ -27,7 +27,7 @@ Needs macOS 14 or later and an administrator account. Allow microphone access wh
 
 ```sh
 scripts/build-app.sh
-open "dist/AirPod Mute.app"
+open "dist/PipeDown.app"
 ```
 
 To publish a version, see [Releasing](docs/RELEASING.md).

@@ -29,13 +29,13 @@ Set these in the repository under Settings → Secrets and variables → Actions
 
 ## Sparkle keys
 
+The key pair is in the maintainer's login keychain, under the account `pipedown`. To print the public key, or to export the private key to a file:
+
 ```sh
 swift package resolve
 cd .build/artifacts/sparkle/Sparkle/bin
-./generate_keys                  # prints the public key
-./generate_keys -x sparkle.key   # writes the private key to a file
+./generate_keys --account pipedown -p
+./generate_keys --account pipedown -x sparkle.key
 ```
 
-`generate_keys` keeps the key in your keychain and reuses it for all your apps. Delete `sparkle.key` after you copy it.
-
-Never change the key pair after the first release. Installed apps reject updates signed with another key.
+Delete `sparkle.key` after use. Never change the key pair after the first release: installed apps reject updates signed with another key.

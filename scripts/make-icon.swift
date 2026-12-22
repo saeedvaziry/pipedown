@@ -99,7 +99,7 @@ func render(_ pixels: Int) -> Data {
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 let assets = root.appendingPathComponent("assets")
-let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("AirPodMute-\(getpid()).iconset")
+let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("PipeDown-\(getpid()).iconset")
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 for size in [16, 32, 128, 256, 512] {
     try render(size).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
