@@ -1,0 +1,61 @@
+namespace pipedown
+
+/// Stops the macOS banner "Cannot Control Mic with AirPods".
+///
+/// The banner names the one app that is recording. When a second app records too, macOS
+/// rejects the press without a banner, and still logs the error that `Watcher` needs.
+/// So this opens the default microphone during a call. The audio is ignored.
+@derive(Copy)
+pub struct Blocker { device: u32 = 0, reader: u64 = 0 }
+
+/// Runs on the audio thread, so it must not allocate or wait.
+@c_fn("pipedown_ignore_audio", signal_safe: true)
+pub fn ignore_audio() -> i32 { 0 }
+
+@c_fn("pipedown_permission")
+pub fn permission_answered(block: u64, granted: bool) {
+    provide { Cocoa } { log("Microphone permission: $granted") }
+}
+
+@derive(Copy, Eq)
+pub enum Permission { Undetermined, Denied, Granted }
+
+pub fn mic_permission() -> Permission needs { Cocoa } {
+    let value = Cocoa.record_permission(Cocoa.shared_instance(Cocoa.av_application()))
+    if value == 0x67726E74 { .Granted } else if value == 0x64656E79 { .Denied } else { .Undetermined }
+}
+
+pub fn request_mic_permission() needs { Cocoa, Callbacks, std.Unsafe } {
+    if mic_permission() != .Undetermined { return }
+    Cocoa.request_record_permission(Cocoa.av_application(), make_block(Callbacks.permission().raw()))
+}
+
+/// Does nothing if already running on the current input device.
+pub fn Blocker.start(mut b: Blocker) needs { Cocoa, CoreAudio, Mics, Callbacks } {
+    let current: Option<Mic> = if mic_permission() == .Granted { Mics.current() } else { .None }
+    let device: u32 = if current is .Some(mic) { mic.id } else { 0 }
+    if b.reader != 0 && b.device == device { return }
+    b.stop()
+    if device == 0 { return }
+    let reader: u64 = 0
+    if CoreAudio.create_reader(device, Callbacks.ignore_audio(), 0, mut reader) != 0 || reader == 0 {
+        log_error("Could not open the microphone")
+        return
+    }
+    if CoreAudio.start_reader(device, reader) != 0 {
+        let _ = CoreAudio.destroy_reader(device, reader)
+        log_error("Could not start the microphone")
+        return
+    }
+    b.device = device
+    b.reader = reader
+    log("Banner blocker on")
+}
+
+pub fn Blocker.stop(mut b: Blocker) needs { Cocoa, CoreAudio } {
+    if b.reader == 0 { return }
+    let _ = CoreAudio.stop_reader(b.device, b.reader)
+    let _ = CoreAudio.destroy_reader(b.device, b.reader)
+    b.reader = 0
+    log("Banner blocker off")
+}

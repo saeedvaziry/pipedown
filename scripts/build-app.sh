@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds "dist/PipeDown.app" for Apple silicon and Intel.
+# Builds "dist/PipeDown.app" for Apple silicon and Intel. Needs an Apple silicon Mac, Xcode or its
+# command line tools, and mise, which gets the Blood compiler and Sparkle.
 #
 #   APP_VERSION            version to show, default 0.0.0
 #   BUILD_NUMBER           must go up with each release, default 1
@@ -16,16 +17,22 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 fi
 
-BUILD=(swift build -c release --arch arm64 --arch x86_64)
-"${BUILD[@]}"
-BIN_DIR="$("${BUILD[@]}" --show-bin-path)"
+mise install
+BLOOD="$(mise which blood)"
+SPARKLE_DIR="$(mise where github:sparkle-project/Sparkle)"
+
+# The macOS version in packaging/Info.plist. Blood's own default is 15.0.
+export MACOSX_DEPLOYMENT_TARGET=14.0
+mkdir -p build
+"$BLOOD" build -o build/PipeDown-arm64
+# Blood 0.0.19 links Intel programs only as one module, and its default CPU needs AVX2.
+BLOOD_CPU=generic "$BLOOD" build --lto full --target x86_64-apple-darwin -o build/PipeDown-x86_64
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
-cp "$BIN_DIR/PipeDown" "$APP/Contents/MacOS/"
+lipo -create build/PipeDown-arm64 build/PipeDown-x86_64 -output "$APP/Contents/MacOS/PipeDown"
 cp assets/AppIcon.icns "$APP/Contents/Resources/"
-ditto .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework \
-    "$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$SPARKLE_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 
 PLIST="$APP/Contents/Info.plist"
 cp packaging/Info.plist "$PLIST"

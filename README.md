@@ -25,7 +25,11 @@ Needs macOS 14 or later and an administrator account. Allow microphone access wh
 
 ## Build
 
+PipeDown is written in [Blood](https://blood-lang.org). To build it you need an Apple silicon Mac, the Xcode Command Line Tools and [mise](https://mise.jdx.dev), which installs the Blood compiler. The app also runs on Intel Macs.
+
 ```sh
+mise trust && mise install
+mise exec -- blood test
 scripts/build-app.sh
 open "dist/PipeDown.app"
 ```

@@ -1,0 +1,308 @@
+namespace pipedown
+
+/// An Objective-C object or class. `Option<Id>` is a nullable one. Nothing is retained or
+/// released automatically: keep an object past the current event only with `Cocoa.retain`.
+@derive(Copy, Eq)
+@repr(transparent)
+pub struct Id { priv raw: u64 }
+
+@derive(Copy) @repr(C)
+pub struct Point { x: f64, y: f64 }
+@derive(Copy) @repr(C)
+pub struct Size { width: f64, height: f64 }
+@derive(Copy) @repr(C)
+pub struct Rect { x: f64, y: f64, width: f64, height: f64 }
+@derive(Copy) @repr(C)
+pub struct Insets { top: f64, left: f64, bottom: f64, right: f64 }
+
+/// A C global that is only ever used by address.
+@derive(Copy) @repr(C)
+pub struct Symbol { byte: u8 }
+
+/// An Objective-C block that captures nothing, followed by its descriptor.
+@derive(Copy) @repr(C)
+pub struct Block { isa: u64, flags: i32, reserved: i32, invoke: u64, descriptor: u64, descriptor_reserved: u64, size: u64 }
+
+/// The Objective-C runtime, Foundation, AppKit and the rest of the system API.
+pub extern service Cocoa {
+    // Runtime
+    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName";
+    fn find_class(name: std.ffi.CStr) -> Option<Id> = "objc_getClass";
+    fn new_class(parent: Id, name: std.ffi.CStr, extra: u64) -> Id = "objc_allocateClassPair";
+    fn register_class(cls: Id) = "objc_registerClassPair";
+    fn add_method(cls: Id, sel: u64, body: u64, types: std.ffi.CStr) -> bool = "class_addMethod";
+    fn add_ivar(cls: Id, name: std.ffi.CStr, size: u64, log2_align: u8, types: std.ffi.CStr) -> bool = "class_addIvar";
+    fn set_ivar(object: Id, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable";
+    fn get_ivar(object: Id, name: std.ffi.CStr, mut value: u64) -> u64 = "object_getInstanceVariable";
+    fn retain(object: Id) -> Id = "objc_retain";
+    fn release(object: Id) = "objc_release";
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush";
+    fn pool_pop(pool: u64) = "objc_autoreleasePoolPop";
+    fn calloc(count: u64, size: u64) -> std.ffi.MutPtr<Block> = "calloc";
+    @c_symbol("_NSConcreteGlobalBlock") fn global_block() -> std.ffi.Ptr<Symbol>;
+    @objc("alloc") fn alloc(cls: Id) -> Id;
+    @objc("init") fn init(object: Id) -> Id;
+
+    // Logging
+    @c_symbol("__dso_handle") fn image() -> std.ffi.Ptr<Symbol>;
+    fn log_create(subsystem: std.ffi.CStr, category: std.ffi.CStr) -> u64 = "os_log_create";
+    fn log_write(image: std.ffi.Ptr<Symbol>, log: u64, level: u8, format: std.ffi.CStr, @ptr args: [u8], size: u32) = "_os_log_impl";
+
+    // Strings and collections
+    fn string_create(allocator: u64, text: [u8], encoding: u32, external: bool) -> Id = "CFStringCreateWithBytes";
+    fn string_length(string: Id) -> i64 = "CFStringGetLength";
+    fn string_get(string: Id, mut out: [u8], encoding: u32) -> bool = "CFStringGetCString";
+    fn autorelease(object: Id) -> Id = "objc_autorelease";
+    @objc("isKindOfClass:") fn is_kind(object: Id, cls: Id) -> bool;
+    @objc_class("NSString") fn ns_string() -> Id;
+    @objc_class("NSMutableArray") fn ns_array() -> Id;
+    @objc("array") fn array(cls: Id) -> Id;
+    @objc("addObject:") fn add_object(array: Id, object: Id);
+    @objc("count") fn count(array: Id) -> u64;
+    @objc("objectAtIndex:") fn at(array: Id, index: u64) -> Id;
+    @objc_class("NSMutableDictionary") fn ns_dictionary() -> Id;
+    @objc("dictionary") fn dictionary(cls: Id) -> Id;
+    @objc("allKeys") fn all_keys(dictionary: Id) -> Id;
+    @objc("objectForKey:") fn get(dictionary: Id, key: Id) -> Option<Id>;
+    @objc("setObject:forKey:") fn put(dictionary: Id, object: Id, key: Id);
+    @objc_class("NSNumber") fn ns_number() -> Id;
+    @objc("numberWithFloat:") fn float_number(cls: Id, value: f32) -> Id;
+    @objc("floatValue") fn float_value(number: Id) -> f32;
+    @objc("boolValue") fn bool_value(number: Id) -> bool;
+    @objc_class("NSData") fn ns_data() -> Id;
+    @objc("dataWithBytes:length:") fn data(cls: Id, @ptr bytes: [u8], length: u64) -> Id;
+    @objc_class("NSURL") fn ns_url() -> Id;
+    @objc("URLWithString:") fn url(cls: Id, text: Id) -> Option<Id>;
+    @objc("fileURLWithPath:") fn file_url(cls: Id, path: Id) -> Id;
+    @objc("localizedDescription") fn error_text(error: Id) -> Id;
+
+    // Defaults and bundle
+    @objc_class("NSUserDefaults") fn ns_defaults() -> Id;
+    @objc("standardUserDefaults") fn standard_defaults(cls: Id) -> Id;
+    @objc("setBool:forKey:") fn put_bool(defaults: Id, value: bool, key: Id);
+    @objc("removeObjectForKey:") fn remove(defaults: Id, key: Id);
+    @objc_class("NSBundle") fn ns_bundle() -> Id;
+    @objc("mainBundle") fn main_bundle(cls: Id) -> Id;
+    @objc("bundleWithPath:") fn bundle_at(cls: Id, path: Id) -> Option<Id>;
+    @objc("privateFrameworksPath") fn frameworks_path(bundle: Id) -> Option<Id>;
+    @objc("objectForInfoDictionaryKey:") fn info(bundle: Id, key: Id) -> Option<Id>;
+    @objc("load") fn load(bundle: Id) -> bool;
+
+    // Timers, processes and the main queue
+    @objc_class("NSTimer") fn ns_timer() -> Id;
+    @objc("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:")
+    fn timer(cls: Id, seconds: f64, target: Id, action: u64, info: Option<Id>, repeats: bool) -> Id;
+    @objc("setTolerance:") fn set_tolerance(timer: Id, seconds: f64);
+    @objc("invalidate") fn invalidate(timer: Id);
+    @objc_class("NSTask") fn ns_task() -> Id;
+    @objc("setExecutableURL:") fn set_executable(task: Id, url: Id);
+    @objc("setArguments:") fn set_arguments(task: Id, arguments: Id);
+    @objc("setStandardInput:") fn set_stdin(task: Id, file: Id);
+    @objc("setStandardOutput:") fn set_stdout(task: Id, file: Id);
+    @objc("setStandardError:") fn set_stderr(task: Id, file: Id);
+    @objc("launchAndReturnError:") fn launch(task: Id, mut error: u64) -> bool;
+    @objc("isRunning") fn is_running(task: Id) -> bool;
+    @objc("terminate") fn terminate_task(task: Id);
+    @objc_class("NSPipe") fn ns_pipe() -> Id;
+    @objc("pipe") fn pipe(cls: Id) -> Id;
+    @objc("fileHandleForReading") fn read_end(pipe: Id) -> Id;
+    @objc("fileDescriptor") fn descriptor(file: Id) -> i32;
+    @objc_class("NSFileHandle") fn ns_file() -> Id;
+    @objc("fileHandleWithNullDevice") fn null_device(cls: Id) -> Id;
+    fn read(descriptor: i32, mut out: [u8]) -> i64 = "read";
+    fn signal(number: i32, action: u64) -> u64 = "signal";
+    fn getpid() -> i32 = "getpid";
+    @c_symbol("_dispatch_main_q") fn main_queue() -> std.ffi.Ptr<Symbol>;
+    @c_symbol("_dispatch_source_type_read") fn read_events() -> std.ffi.Ptr<Symbol>;
+    @c_symbol("_dispatch_source_type_signal") fn signal_events() -> std.ffi.Ptr<Symbol>;
+    fn source_create(kind: std.ffi.Ptr<Symbol>, handle: u64, mask: u64, queue: std.ffi.Ptr<Symbol>) -> Id = "dispatch_source_create";
+    fn source_on_event(source: Id, handler: std.ffi.CFn<fn(Option<Id>) -> ()>) = "dispatch_source_set_event_handler_f";
+    fn source_on_cancel(source: Id, handler: std.ffi.CFn<fn(Option<Id>) -> ()>) = "dispatch_source_set_cancel_handler_f";
+    fn source_set_context(source: Id, context: Option<Id>) = "dispatch_set_context";
+    fn source_resume(source: Id) = "dispatch_resume";
+    fn source_cancel(source: Id) = "dispatch_source_cancel";
+    fn source_release(source: Id) = "dispatch_release";
+
+    // Application and menu bar
+    @objc_class("NSObject") fn ns_object() -> Id;
+    @objc_class("NSApplication") fn ns_application() -> Id;
+    @objc("sharedApplication") fn shared_application(cls: Id) -> Id;
+    @objc("setDelegate:") fn set_delegate(object: Id, delegate: Id);
+    @objc("setActivationPolicy:") fn set_activation_policy(app: Id, policy: i64) -> bool;
+    @objc("run") fn run(app: Id);
+    @objc("terminate:") fn terminate(app: Id, sender: Option<Id>);
+    @objc_class("NSWorkspace") fn ns_workspace() -> Id;
+    @objc("sharedWorkspace") fn shared_workspace(cls: Id) -> Id;
+    @objc("openURL:") fn open_url(workspace: Id, url: Id) -> bool;
+    @objc_class("NSStatusBar") fn ns_status_bar() -> Id;
+    @objc("systemStatusBar") fn system_status_bar(cls: Id) -> Id;
+    @objc("statusItemWithLength:") fn status_item(bar: Id, length: f64) -> Id;
+    @objc("removeStatusItem:") fn remove_status_item(bar: Id, item: Id);
+    @objc("button") fn button(item: Id) -> Option<Id>;
+    @objc("setMenu:") fn set_menu(item: Id, menu: Id);
+    @objc_class("NSMenu") fn ns_menu() -> Id;
+    @objc("removeAllItems") fn remove_all_items(menu: Id);
+    @objc("addItem:") fn add_item(menu: Id, item: Id);
+    @objc("addItemWithTitle:action:keyEquivalent:") fn add_titled(menu: Id, title: Id, action: u64, key: Id) -> Id;
+    @objc_class("NSMenuItem") fn ns_menu_item() -> Id;
+    @objc("separatorItem") fn separator(cls: Id) -> Id;
+    @objc("setTarget:") fn set_target(item: Id, target: Id);
+    @objc("setTag:") fn set_tag(item: Id, tag: i64);
+    @objc("tag") fn tag(item: Id) -> i64;
+    @objc("setState:") fn set_state(item: Id, state: i64);
+    @objc("setToolTip:") fn set_tooltip(item: Id, text: Id);
+
+    // Images, colors and fonts
+    @objc_class("NSImage") fn ns_image() -> Id;
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: Id, name: Id, description: Id) -> Option<Id>;
+    @objc("imageWithSize:flipped:drawingHandler:") fn drawn_image(cls: Id, move size: Size, flipped: bool, draw: std.ffi.MutPtr<Block>) -> Id;
+    @objc("setCapInsets:") fn set_cap_insets(image: Id, move insets: Insets);
+    @objc("setImage:") fn set_image(view: Id, image: Option<Id>);
+    @objc_class("NSBezierPath") fn ns_path() -> Id;
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded_rect(cls: Id, move rect: Rect, x: f64, y: f64) -> Id;
+    @objc("fill") fn fill(path: Id);
+    @objc_class("NSColor") fn ns_color() -> Id;
+    @objc("blackColor") fn black(cls: Id) -> Id;
+    @objc("clearColor") fn clear(cls: Id) -> Id;
+    @objc("labelColor") fn label_color(cls: Id) -> Id;
+    @objc("systemRedColor") fn red(cls: Id) -> Id;
+    @objc("systemGreenColor") fn green(cls: Id) -> Id;
+    @objc("systemYellowColor") fn yellow(cls: Id) -> Id;
+    @objc("setFill") fn set_fill(color: Id);
+    @objc_class("NSFont") fn ns_font() -> Id;
+    @objc("systemFontOfSize:weight:") fn system_font(cls: Id, size: f64, weight: f64) -> Id;
+    @objc_class("NSImageSymbolConfiguration") fn ns_symbol_configuration() -> Id;
+    @objc("configurationWithPointSize:weight:") fn symbol_configuration(cls: Id, size: f64, weight: f64) -> Id;
+
+    // Views and windows
+    @objc_class("NSPanel") fn ns_panel() -> Id;
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_panel(panel: Id, move rect: Rect, style: u64, backing: u64, lazy: bool) -> Id;
+    @objc("setLevel:") fn set_level(panel: Id, level: i64);
+    @objc("setCollectionBehavior:") fn set_collection_behavior(panel: Id, behavior: u64);
+    @objc("setOpaque:") fn set_opaque(panel: Id, on: bool);
+    @objc("setBackgroundColor:") fn set_background(panel: Id, color: Id);
+    @objc("setHasShadow:") fn set_shadow(panel: Id, on: bool);
+    @objc("invalidateShadow") fn invalidate_shadow(panel: Id);
+    @objc("setIgnoresMouseEvents:") fn set_ignores_mouse(panel: Id, on: bool);
+    @objc("setHidesOnDeactivate:") fn set_hides_on_deactivate(panel: Id, on: bool);
+    @objc("setContentView:") fn set_content(panel: Id, view: Id);
+    @objc("setFrame:display:") fn set_frame(panel: Id, move frame: Rect, display: bool);
+    @objc("orderFrontRegardless") fn order_front(panel: Id);
+    @objc("isVisible") fn is_visible(panel: Id) -> bool;
+    @objc("animator") fn animator(panel: Id) -> Id;
+    @objc("setAlphaValue:") fn set_alpha(panel: Id, alpha: f64);
+    @objc_class("NSAnimationContext") fn ns_animation() -> Id;
+    @objc("beginGrouping") fn begin_animation(cls: Id);
+    @objc("currentContext") fn current_animation(cls: Id) -> Id;
+    @objc("setDuration:") fn set_duration(animation: Id, seconds: f64);
+    @objc("endGrouping") fn end_animation(cls: Id);
+    @objc_class("NSImageView") fn ns_image_view() -> Id;
+    @objc("setSymbolConfiguration:") fn set_symbol_configuration(view: Id, configuration: Id);
+    @objc("setContentTintColor:") fn set_tint(view: Id, color: Id);
+    @objc_class("NSTextField") fn ns_text_field() -> Id;
+    @objc("labelWithString:") fn label(cls: Id, text: Id) -> Id;
+    @objc("setFont:") fn set_font(label: Id, font: Id);
+    @objc("setTextColor:") fn set_text_color(label: Id, color: Id);
+    @objc("setStringValue:") fn set_text(label: Id, text: Id);
+    @objc_class("NSStackView") fn ns_stack_view() -> Id;
+    @objc("stackViewWithViews:") fn stack(cls: Id, views: Id) -> Id;
+    @objc("setSpacing:") fn set_spacing(stack: Id, spacing: f64);
+    @objc("setEdgeInsets:") fn set_edge_insets(stack: Id, move insets: Insets);
+    @objc("setTranslatesAutoresizingMaskIntoConstraints:") fn set_autoresizing(view: Id, on: bool);
+    @objc("fittingSize") fn fitting_size(view: Id) -> Size;
+    @objc_class("NSVisualEffectView") fn ns_effect_view() -> Id;
+    @objc("setMaterial:") fn set_material(view: Id, material: i64);
+    @objc("setBlendingMode:") fn set_blending(view: Id, mode: i64);
+    @objc("setMaskImage:") fn set_mask(view: Id, image: Id);
+    @objc("addSubview:") fn add_subview(view: Id, child: Id);
+    @objc("leadingAnchor") fn leading(view: Id) -> Id;
+    @objc("trailingAnchor") fn trailing(view: Id) -> Id;
+    @objc("topAnchor") fn top(view: Id) -> Id;
+    @objc("bottomAnchor") fn bottom(view: Id) -> Id;
+    @objc("constraintEqualToAnchor:") fn equal(anchor: Id, other: Id) -> Id;
+    @objc("setActive:") fn set_active(constraint: Id, on: bool);
+    @objc_class("NSEvent") fn ns_event() -> Id;
+    @objc("mouseLocation") fn mouse_location(cls: Id) -> Point;
+    @objc_class("NSScreen") fn ns_screen() -> Id;
+    @objc("screens") fn screens(cls: Id) -> Id;
+    @objc("mainScreen") fn main_screen(cls: Id) -> Option<Id>;
+    @objc("frame") fn frame(screen: Id) -> Rect;
+    @objc("visibleFrame") fn visible_frame(screen: Id) -> Rect;
+
+    // Audio, login item and updates
+    @objc_class("AVAudioPlayer") fn av_player() -> Id;
+    @objc("initWithData:error:") fn init_player(player: Id, data: Id, mut error: u64) -> Option<Id>;
+    @objc("prepareToPlay") fn prepare(player: Id) -> bool;
+    @objc("setCurrentTime:") fn set_time(player: Id, seconds: f64);
+    @objc("play") fn play(player: Id) -> bool;
+    @objc_class("AVAudioApplication") fn av_application() -> Id;
+    @objc("sharedInstance") fn shared_instance(cls: Id) -> Id;
+    @objc("recordPermission") fn record_permission(app: Id) -> i64;
+    @objc("requestRecordPermissionWithCompletionHandler:") fn request_record_permission(cls: Id, done: std.ffi.MutPtr<Block>);
+    @objc_class("SMAppService") fn sm_app_service() -> Id;
+    @objc("mainAppService") fn main_app_service(cls: Id) -> Id;
+    @objc("status") fn status(service: Id) -> i64;
+    @objc("registerAndReturnError:") fn register_login(service: Id, mut error: u64) -> bool;
+    @objc("unregisterAndReturnError:") fn unregister_login(service: Id, mut error: u64) -> bool;
+    @objc("initWithStartingUpdater:updaterDelegate:userDriverDelegate:") fn init_updater(updater: Id, start: bool, delegate: Option<Id>, driver: Option<Id>) -> Id;
+}
+
+priv const UTF8: u32 = 0x08000100
+
+pub fn make(cls: Id) -> Id needs { Cocoa } { Cocoa.init(Cocoa.alloc(cls)) }
+
+/// An autoreleased `NSString`.
+pub fn ns(text: str) -> Id needs { Cocoa } {
+    Cocoa.autorelease(Cocoa.string_create(0, text, UTF8, false))
+}
+
+/// The text of an `NSString` or `CFString`.
+pub fn text_of(string: Id) -> str needs { Cocoa } {
+    let out: Vec<u8> = Vec.zeroed_u8((Cocoa.string_length(string) * 3 + 1).to_u64())
+    if !Cocoa.string_get(string, mut out, UTF8) { return "" }
+    let end = out.find_index { b => b == 0 } ?? 0
+    std.bytes.to_str(out.view_of()[..end]) ?? ""
+}
+
+/// The text of an `NSError` that an out parameter holds.
+pub fn error_of(error: u64) -> str needs { Cocoa } {
+    if error == 0 { "unknown error" } else { text_of(Cocoa.error_text(Id { raw: error })) }
+}
+
+/// A block that calls the C function at `invoke`. It is never freed, so make each one once.
+pub fn make_block(invoke: u64) -> std.ffi.MutPtr<Block> needs { Cocoa, std.Unsafe } {
+    let block = Cocoa.calloc(1, 48)
+    block.write(Block {
+        isa: Cocoa.global_block().raw(), flags: 1 << 28, reserved: 0, invoke,
+        descriptor: block.raw() + 32, descriptor_reserved: 0, size: 32,
+    })
+    block
+}
+
+pub fn log(message: str) needs { Cocoa } { write_log(0, message) }
+pub fn log_error(message: str) needs { Cocoa } { write_log(16, message) }
+
+/// What the `os_log` macro does for the format `%{public}s`.
+priv fn write_log(level: u8, message: str) needs { Cocoa } {
+    let target = Cocoa.log_create(c"com.pipedown.app", c"app")
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(message) catch { std.Malformed { .. } => return }
+        // Flags, argument count, then one public string: its kind, its size and its address.
+        let args = std.bytes.Bytes.new()
+        args.push_bytes(b"\x02\x01\x22\x08")
+        args.push_u64_le(text.as_ptr())
+        Cocoa.log_write(Cocoa.image(), target, level, c"%{public}s", args, 12)
+    }
+}
+
+// User defaults. The keys and formats are the ones that versions before the Blood rewrite used.
+
+pub fn defaults() -> Id needs { Cocoa } { Cocoa.standard_defaults(Cocoa.ns_defaults()) }
+
+/// The setting `key`, or `fallback` if it was never set.
+pub fn setting(key: str, fallback: bool) -> bool needs { Cocoa } {
+    let value = Cocoa.get(defaults(), ns(key))
+    if value is .Some(number) { Cocoa.bool_value(number) } else { fallback }
+}
+
+pub fn set_setting(key: str, value: bool) needs { Cocoa } { Cocoa.put_bool(defaults(), value, ns(key)) }

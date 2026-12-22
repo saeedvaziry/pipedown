@@ -32,8 +32,8 @@ Set these in the repository under Settings → Secrets and variables → Actions
 The key pair is in the maintainer's login keychain, under the account `pipedown`. To print the public key, or to export the private key to a file:
 
 ```sh
-swift package resolve
-cd .build/artifacts/sparkle/Sparkle/bin
+mise install
+cd "$(mise where github:sparkle-project/Sparkle)/bin"
 ./generate_keys --account pipedown -p
 ./generate_keys --account pipedown -x sparkle.key
 ```

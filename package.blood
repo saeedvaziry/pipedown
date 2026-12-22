@@ -1,0 +1,10 @@
+/// PipeDown: a macOS menu bar app that mutes every microphone when you press the AirPods stem.
+Package {
+    name: "pipedown"
+    src: "src"
+    entry: "pipedown.main"
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "AVFAudio", "AudioToolbox", "CoreAudio", "Foundation", "ServiceManagement"] }
+    }
+}

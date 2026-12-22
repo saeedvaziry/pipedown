@@ -1,0 +1,25 @@
+namespace pipedown
+
+priv const PRESS: str = "{\"processID\":412,\"eventMessage\":\"Mute Control: toggleInputMute returned with error Error Domain=x Code=1 \\\"(null)\\\"\"}\n"
+
+test "a press is a JSON event whose message starts with the known text" {
+    assert is_press(PRESS.trim())
+    assert !is_press("Filtering the log data using \"process == \"audioaccessoryd\"\"")
+    assert !is_press("{\"eventMessage\":\"Something else\"}")
+    assert !is_press("{\"eventMessage\":\"About Mute Control: toggleInputMute returned with error\"}")
+    assert !is_press("{\"eventMessage\":7}")
+    assert !is_press("[]")
+    assert !is_press("")
+}
+
+test "presses are counted once their line is complete, and an unfinished line is kept" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("Filtering the log data\n")
+    b.push_str(PRESS)
+    b.push_str(PRESS)
+    b.push_str(PRESS[..20])
+    assert take_presses(mut b) == 2 && b.len() == 20
+    assert take_presses(mut b) == 0
+    b.push_str(PRESS[20..])
+    assert take_presses(mut b) == 1 && b.len() == 0
+}

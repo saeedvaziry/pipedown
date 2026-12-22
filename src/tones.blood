@@ -1,0 +1,44 @@
+namespace pipedown
+
+priv const RATE: f64 = 44100.0
+priv const NOTE_LENGTH: f64 = 0.075
+priv const TAIL: f64 = 0.12
+priv const PI: f64 = 3.141592653589793
+
+/// Two short, soft notes as a WAV file: 16-bit mono at 44.1 kHz.
+pub fn tones(first: f64, second: f64) -> std.bytes.Bytes {
+    let count = ((NOTE_LENGTH * 2.0 + TAIL) * RATE).to_u64()
+    let samples: Vec<f64> = Vec.filled(count, 0.0)
+    add_note(mut samples, 0, first)
+    add_note(mut samples, (NOTE_LENGTH * RATE).to_u64(), second)
+    // Fade out the end, so it does not click.
+    for i in 0..441 { samples[count - 1 - i] = samples[count - 1 - i] * i.to_f64() / 441.0 }
+
+    let size = (count * 2).to_u32()
+    let wav = std.bytes.Bytes.with_capacity(44 + count * 2)
+    wav.push_str("RIFF")
+    wav.push_u32_le(36 + size)
+    wav.push_str("WAVEfmt ")
+    wav.push_u32_le(16)
+    wav.push_u16_le(1)
+    wav.push_u16_le(1)
+    wav.push_u32_le(44100)
+    wav.push_u32_le(88200)
+    wav.push_u16_le(2)
+    wav.push_u16_le(16)
+    wav.push_str("data")
+    wav.push_u32_le(size)
+    for sample in samples {
+        wav.push_u16_le((std.num.clamp(sample, -1.0, 1.0) * 32767.0).to_i16().to_u16())
+    }
+    wav
+}
+
+priv fn add_note(mut samples: Vec<f64>, start: u64, frequency: f64) {
+    for i in start..samples.len() {
+        let t = (i - start).to_f64() / RATE
+        let attack = std.num.min(t / 0.004, 1.0)
+        let wave = std.f64.sin(2.0 * PI * frequency * t) + 0.25 * std.f64.sin(4.0 * PI * frequency * t)
+        samples[i] = samples[i] + 0.28 * attack * std.f64.exp(-t * 28.0) * wave
+    }
+}

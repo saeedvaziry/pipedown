@@ -1,0 +1,128 @@
+namespace pipedown
+
+/// A short message at the bottom center of the screen. Never takes focus or clicks.
+@derive(Copy)
+pub struct Hud { panel: Id, icon: Id, label: Id, stack: Id, hide_timer: Option<Id> = .None }
+
+priv const RADIUS: f64 = 18.0
+priv const SEMIBOLD: f64 = 0.30000001192092896
+
+pub fn Hud.new() -> Hud needs { Cocoa, Callbacks, std.Unsafe } {
+    let zero = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    // Style: borderless, non-activating panel. Backing: buffered.
+    let panel = Cocoa.init_panel(Cocoa.alloc(Cocoa.ns_panel()), move zero, 128, 2, true)
+    Cocoa.set_level(panel, 1000) // Screen saver level.
+    // On all spaces, stationary, not in the window cycle, over full-screen apps.
+    Cocoa.set_collection_behavior(panel, 1 | 16 | 64 | 256)
+    Cocoa.set_opaque(panel, false)
+    Cocoa.set_background(panel, Cocoa.clear(Cocoa.ns_color()))
+    Cocoa.set_shadow(panel, true)
+    Cocoa.set_ignores_mouse(panel, true)
+    Cocoa.set_hides_on_deactivate(panel, false)
+
+    let icon = make(Cocoa.ns_image_view())
+    Cocoa.set_symbol_configuration(icon, Cocoa.symbol_configuration(Cocoa.ns_symbol_configuration(), 22.0, SEMIBOLD))
+    let label = Cocoa.retain(Cocoa.label(Cocoa.ns_text_field(), ns("")))
+    Cocoa.set_font(label, Cocoa.system_font(Cocoa.ns_font(), 18.0, SEMIBOLD))
+    Cocoa.set_text_color(label, Cocoa.label_color(Cocoa.ns_color()))
+
+    let views = Cocoa.array(Cocoa.ns_array())
+    Cocoa.add_object(views, icon)
+    Cocoa.add_object(views, label)
+    let stack = Cocoa.retain(Cocoa.stack(Cocoa.ns_stack_view(), views))
+    Cocoa.set_spacing(stack, 10.0)
+    Cocoa.set_edge_insets(stack, move Insets { top: 14.0, left: 22.0, bottom: 14.0, right: 24.0 })
+    Cocoa.set_autoresizing(stack, false)
+
+    let background = make(Cocoa.ns_effect_view())
+    Cocoa.set_material(background, 13) // HUD window.
+    Cocoa.set_state(background, 1) // Active.
+    Cocoa.set_blending(background, 0) // Behind the window.
+    Cocoa.set_mask(background, rounded_mask())
+    Cocoa.add_subview(background, stack)
+    Cocoa.set_active(Cocoa.equal(Cocoa.leading(stack), Cocoa.leading(background)), true)
+    Cocoa.set_active(Cocoa.equal(Cocoa.trailing(stack), Cocoa.trailing(background)), true)
+    Cocoa.set_active(Cocoa.equal(Cocoa.top(stack), Cocoa.top(background)), true)
+    Cocoa.set_active(Cocoa.equal(Cocoa.bottom(stack), Cocoa.bottom(background)), true)
+    Cocoa.set_content(panel, background)
+    Hud { panel, icon, label, stack }
+}
+
+/// Shows `text` for 1.6 seconds, then calls `on_hide` on `target`, which must call `hide`.
+pub fn Hud.show(mut h: Hud, text: str, symbol: str, color: Id, target: Id, on_hide: u64) needs { Cocoa } {
+    let message = ns(text)
+    Cocoa.set_text(h.label, message)
+    Cocoa.set_image(h.icon, Cocoa.symbol(Cocoa.ns_image(), ns(symbol), message))
+    Cocoa.set_tint(h.icon, color)
+
+    let found = screen_with_mouse()
+    let .Some(screen) = found else { return }
+    let size = Cocoa.fitting_size(h.stack)
+    let area = Cocoa.visible_frame(screen)
+    let frame = Rect {
+        x: area.x + (area.width - size.width) / 2.0, y: area.y + 80.0,
+        width: size.width, height: size.height,
+    }
+    Cocoa.set_frame(h.panel, move frame, true)
+    Cocoa.invalidate_shadow(h.panel)
+    h.fade(1.0, 0.12)
+    Cocoa.order_front(h.panel)
+
+    h.cancel_hide()
+    h.hide_timer = .Some(Cocoa.retain(Cocoa.timer(Cocoa.ns_timer(), 1.6, target, on_hide, .None, false)))
+}
+
+pub fn Hud.hide(mut h: Hud) needs { Cocoa } {
+    h.cancel_hide()
+    h.fade(0.0, 0.35)
+}
+
+priv fn Hud.cancel_hide(mut h: Hud) needs { Cocoa } {
+    if h.hide_timer is .Some(timer) {
+        Cocoa.invalidate(timer)
+        Cocoa.release(timer)
+    }
+    h.hide_timer = .None
+}
+
+priv fn Hud.fade(h: Hud, alpha: f64, seconds: f64) needs { Cocoa } {
+    if alpha == 1.0 && !Cocoa.is_visible(h.panel) { Cocoa.set_alpha(h.panel, 0.0) }
+    let animation = Cocoa.ns_animation()
+    Cocoa.begin_animation(animation)
+    Cocoa.set_duration(Cocoa.current_animation(animation), seconds)
+    Cocoa.set_alpha(Cocoa.animator(h.panel), alpha)
+    Cocoa.end_animation(animation)
+}
+
+priv fn screen_with_mouse() -> Option<Id> needs { Cocoa } {
+    let mouse = Cocoa.mouse_location(Cocoa.ns_event())
+    let screens = Cocoa.screens(Cocoa.ns_screen())
+    for i in 0..Cocoa.count(screens) {
+        let screen = Cocoa.at(screens, i)
+        if Cocoa.frame(screen).contains(mouse) { return .Some(screen) }
+    }
+    Cocoa.main_screen(Cocoa.ns_screen())
+}
+
+pub fn Rect.contains(r: Rect, p: Point) -> bool {
+    p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
+}
+
+/// A rounded square that stretches in the middle, so the corners keep their shape at any size.
+priv fn rounded_mask() -> Id needs { Cocoa, Callbacks, std.Unsafe } {
+    let side = RADIUS * 2.0 + 1.0
+    let draw = make_block(Callbacks.draw_mask().raw())
+    let image = Cocoa.drawn_image(Cocoa.ns_image(), move Size { width: side, height: side }, false, draw)
+    Cocoa.set_cap_insets(image, move Insets { top: RADIUS, left: RADIUS, bottom: RADIUS, right: RADIUS })
+    image
+}
+
+@c_fn("pipedown_draw_mask")
+pub fn draw_mask(block: u64) -> bool {
+    provide { Cocoa } {
+        let side = RADIUS * 2.0 + 1.0
+        Cocoa.set_fill(Cocoa.black(Cocoa.ns_color()))
+        Cocoa.fill(Cocoa.rounded_rect(Cocoa.ns_path(), move Rect { x: 0.0, y: 0.0, width: side, height: side }, RADIUS, RADIUS))
+    }
+    true
+}

@@ -1,0 +1,16 @@
+namespace pipedown
+
+test "tones are a WAV file whose sizes match its length" {
+    let wav = tones(660.0, 440.0)
+    let b = wav.view_of()
+    assert wav.len() == 44 + 11907 * 2
+    assert b[0..4] .eq(b"RIFF") && b[36..40] .eq(b"data")
+    assert std.bytes.load_u32_le(b, 4) == 36 + 23814 && std.bytes.load_u32_le(b, 40) == 23814
+}
+
+test "tones start and end in silence" {
+    let wav = tones(440.0, 660.0)
+    let b = wav.view_of()
+    assert b[44] == 0 && b[45] == 0
+    assert b[b.len() - 2] == 0 && b[b.len() - 1] == 0
+}

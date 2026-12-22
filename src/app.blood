@@ -1,0 +1,321 @@
+namespace pipedown
+
+/// Everything the app keeps between events. `main.blood` owns it and hands it to one event at a time.
+pub struct App {
+    delegate: Id
+    muter: Muter
+    watcher: Watcher = Watcher {}
+    hud: Hud
+    blocker: Blocker = Blocker {}
+    sounds: Sounds
+    /// Local builds have no update key, so they do not check for updates.
+    updater: Option<Id>
+    status_item: Option<Id> = .None
+    mic_in_use: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Event {
+    Launched
+    Reopened
+    Terminating
+    Tick
+    HideHud
+    LogOutput
+    MenuOpened(Id)
+    Chosen(i64)
+}
+
+// The tags of the menu items. `main.blood` handles `QUIT` itself.
+priv const TOGGLE: i64 = 1
+priv const BANNER: i64 = 2
+priv const SOUNDS: i64 = 3
+priv const LOGIN: i64 = 4
+priv const HIDE_ICON: i64 = 5
+pub const QUIT: i64 = 6
+
+pub fn App.new(delegate: Id) -> App needs { Cocoa, Callbacks, std.Unsafe } {
+    App { delegate, muter: load_muter(), hud: Hud.new(), sounds: Sounds.new(), updater: start_updater() }
+}
+
+pub fn App.handle(mut a: App, event: Event) needs { Cocoa, CoreAudio, Mics, Callbacks, std.Unsafe } {
+    match event {
+        .Launched => a.launch()
+        .Reopened => a.set_icon_hidden(false) // Opening the app again brings a hidden icon back.
+        .Terminating => a.shut_down()
+        .Tick => a.tick()
+        .HideHud => a.hud.hide()
+        .LogOutput => {
+            for _ in 0..a.watcher.read_presses() {
+                log("Press received")
+                a.toggle()
+            }
+        }
+        .MenuOpened(menu) => a.fill(menu)
+        .Chosen(tag) => a.choose(tag)
+    }
+}
+
+priv fn App.launch(mut a: App) needs { Cocoa, CoreAudio, Mics, Callbacks, std.Unsafe } {
+    // Undo what a crash left behind.
+    a.refresh_mute()
+    restore_alerts()
+    a.update_icon()
+    if hides_banner() { request_mic_permission() }
+    let timer = Cocoa.timer(Cocoa.ns_timer(), 1.0, a.delegate, Cocoa.sel(c"tick:"), .None, true)
+    Cocoa.set_tolerance(timer, 0.3)
+    a.tick()
+}
+
+priv fn App.shut_down(mut a: App) needs { Cocoa, CoreAudio, Mics } {
+    restore_alerts()
+    a.blocker.stop()
+    a.watcher.stop()
+    if a.muter.muted {
+        let _ = a.muter.set(false)
+        save_muter(a.muter)
+    }
+}
+
+// Settings
+
+priv fn hides_banner() -> bool needs { Cocoa } { setting("hideBanner", true) }
+
+/// Off by default, because it silences all macOS alert sounds during calls.
+priv fn uses_own_sounds() -> bool needs { Cocoa } { setting("ownSounds", false) }
+
+priv fn App.set_icon_hidden(mut a: App, hidden: bool) needs { Cocoa } {
+    set_setting("hideMenuBarIcon", hidden)
+    a.update_icon()
+}
+
+// Muting
+
+priv fn App.toggle(mut a: App) needs { Cocoa, Mics } {
+    let mute = !a.muter.muted
+    let ok = a.muter.set(mute)
+    save_muter(a.muter)
+    log("Set muted=$mute ok=$ok")
+    a.show_state(ok)
+    if ok && uses_own_sounds() { a.sounds.play(mute) }
+}
+
+priv fn App.refresh_mute(mut a: App) needs { Cocoa, Mics } {
+    if !a.muter.is_active() { return }
+    let _ = a.muter.apply()
+    save_muter(a.muter)
+}
+
+priv fn App.show_state(mut a: App, ok: bool) needs { Cocoa, Mics } {
+    a.update_icon()
+    let muted = a.muter.muted
+    let colors = Cocoa.ns_color()
+    if !ok {
+        let current = Mics.current()
+        let name: str = if current is .Some(mic) { mic.name.clone() } else { "the microphone" }
+        let verb: str = if muted { "mute" } else { "unmute" }
+        a.show("Can’t $verb $name", "exclamationmark.triangle.fill", Cocoa.yellow(colors))
+    } else if muted {
+        a.show("Muted", "mic.slash.fill", Cocoa.red(colors))
+    } else {
+        a.show("Unmuted", "mic.fill", Cocoa.green(colors))
+    }
+}
+
+priv fn App.show(mut a: App, text: str, symbol: str, color: Id) needs { Cocoa } {
+    a.hud.show(text, symbol, color, a.delegate, Cocoa.sel(c"hideHud:"))
+}
+
+/// Watches for presses only while an app uses the mic. At other times a press means play/pause.
+priv fn App.tick(mut a: App) needs { Cocoa, CoreAudio, Mics, Callbacks } {
+    a.refresh_mute()
+    let in_use = Mics.in_use()
+    let started = in_use && !a.mic_in_use
+    a.mic_in_use = in_use
+    if !in_use {
+        restore_alerts()
+        a.blocker.stop()
+        a.watcher.stop()
+        return
+    }
+    a.watcher.start(a.delegate)
+    if hides_banner() { a.blocker.start() } else { a.blocker.stop() }
+    if uses_own_sounds() { silence_alerts() } else { restore_alerts() }
+    if started && a.muter.muted { a.show_state(true) } // A new call began while muted.
+}
+
+// Menu bar
+
+priv fn App.update_icon(mut a: App) needs { Cocoa } {
+    let bar = Cocoa.system_status_bar(Cocoa.ns_status_bar())
+    if setting("hideMenuBarIcon", false) {
+        if a.status_item is .Some(item) {
+            Cocoa.remove_status_item(bar, item)
+            Cocoa.release(item)
+        }
+        a.status_item = .None
+        return
+    }
+    if a.status_item is .None {
+        let item = Cocoa.retain(Cocoa.status_item(bar, -2.0)) // Square.
+        let menu = make(Cocoa.ns_menu())
+        Cocoa.set_delegate(menu, a.delegate)
+        Cocoa.set_menu(item, menu)
+        Cocoa.release(menu)
+        a.status_item = .Some(item)
+    }
+    let .Some(item) = a.status_item else { return }
+    let button = Cocoa.button(item)
+    if button is .Some(view) {
+        let symbol: str = if a.muter.muted { "mic.slash.fill" } else { "mic.fill" }
+        let description: str = if a.muter.muted { "Microphone muted" } else { "Microphone on" }
+        Cocoa.set_image(view, Cocoa.symbol(Cocoa.ns_image(), ns(symbol), ns(description)))
+    }
+}
+
+priv fn App.fill(a: App, menu: Id) needs { Cocoa } {
+    Cocoa.remove_all_items(menu)
+    let status: str = if a.watcher.is_running() { "Ready for the AirPods button" } else { "Waiting for an app to use the mic" }
+    let _ = Cocoa.add_titled(menu, ns(status), 0, ns(""))
+    add_separator(menu)
+    let _ = a.add(menu, if a.muter.muted { "Unmute" } else { "Mute" }, TOGGLE)
+    add_separator(menu)
+    let banner = a.add(menu, "Hide macOS Mic Banner", BANNER)
+    check(banner, hides_banner() && mic_permission() == .Granted)
+    Cocoa.set_tooltip(banner, ns("Opens the microphone during calls, so macOS does not show “Cannot Control Mic with AirPods”. No audio is kept."))
+    let sounds = a.add(menu, "Use PipeDown Sounds", SOUNDS)
+    check(sounds, uses_own_sounds())
+    Cocoa.set_tooltip(sounds, ns("Plays its own mute sounds instead of the macOS “failed” chime. Other alert sounds are silent during calls."))
+    check(a.add(menu, "Open at Login", LOGIN), opens_at_login())
+    Cocoa.set_tooltip(a.add(menu, "Hide Menu Bar Icon", HIDE_ICON), ns("Open PipeDown again to bring it back."))
+    add_separator(menu)
+    if a.updater is .Some(updater) {
+        let item = Cocoa.add_titled(menu, ns("Check for Updates…"), Cocoa.sel(c"checkForUpdates:"), ns(""))
+        Cocoa.set_target(item, updater)
+    }
+    let _ = a.add(menu, "Quit PipeDown", QUIT)
+}
+
+priv fn App.add(a: App, menu: Id, title: str, tag: i64) -> Id needs { Cocoa } {
+    let item = Cocoa.add_titled(menu, ns(title), Cocoa.sel(c"choose:"), ns(""))
+    Cocoa.set_target(item, a.delegate)
+    Cocoa.set_tag(item, tag)
+    item
+}
+
+priv fn add_separator(menu: Id) needs { Cocoa } { Cocoa.add_item(menu, Cocoa.separator(Cocoa.ns_menu_item())) }
+
+priv fn check(item: Id, on: bool) needs { Cocoa } { Cocoa.set_state(item, if on { 1 } else { 0 }) }
+
+priv fn App.choose(mut a: App, tag: i64) needs { Cocoa, CoreAudio, Mics, Callbacks, std.Unsafe } {
+    match tag {
+        TOGGLE => a.toggle()
+        BANNER => {
+            toggle_banner()
+            a.tick()
+        }
+        SOUNDS => {
+            let on = !uses_own_sounds()
+            set_setting("ownSounds", on)
+            if on { a.sounds.play(a.muter.muted) }
+            a.tick()
+        }
+        LOGIN => {
+            if !toggle_login() {
+                a.show("Couldn’t change Open at Login", "exclamationmark.triangle.fill", Cocoa.yellow(Cocoa.ns_color()))
+            }
+        }
+        HIDE_ICON => {
+            a.set_icon_hidden(true)
+            a.show("Open PipeDown again to show the icon", "menubar.rectangle", Cocoa.label_color(Cocoa.ns_color()))
+        }
+        _ => {}
+    }
+}
+
+priv fn toggle_banner() needs { Cocoa, Callbacks, std.Unsafe } {
+    if hides_banner() && mic_permission() == .Granted {
+        set_setting("hideBanner", false)
+        return
+    }
+    set_setting("hideBanner", true)
+    request_mic_permission()
+    if mic_permission() == .Denied {
+        let page = Cocoa.url(Cocoa.ns_url(), ns("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"))
+        if page is .Some(url) { let _ = Cocoa.open_url(Cocoa.shared_workspace(Cocoa.ns_workspace()), url) }
+    }
+}
+
+priv fn login_service() -> Id needs { Cocoa } { Cocoa.main_app_service(Cocoa.sm_app_service()) }
+
+priv fn opens_at_login() -> bool needs { Cocoa } { Cocoa.status(login_service()) == 1 }
+
+priv fn toggle_login() -> bool needs { Cocoa } {
+    let error: u64 = 0
+    let service = login_service()
+    let ok = if opens_at_login() { Cocoa.unregister_login(service, mut error) } else { Cocoa.register_login(service, mut error) }
+    if !ok { log_error("Open at Login failed: ${error_of(error)}") }
+    ok
+}
+
+/// Loads Sparkle and starts its updater. The framework is not linked, so local builds run without it.
+priv fn start_updater() -> Option<Id> needs { Cocoa } {
+    let bundle = Cocoa.main_bundle(Cocoa.ns_bundle())
+    if Cocoa.info(bundle, ns("SUPublicEDKey")) is .None { return .None }
+    let folder = Cocoa.frameworks_path(bundle)
+    let .Some(path) = folder else { return .None }
+    let framework = Cocoa.bundle_at(Cocoa.ns_bundle(), ns("${text_of(path)}/Sparkle.framework"))
+    let loaded = if framework is .Some(sparkle) { Cocoa.load(sparkle) } else { false }
+    let cls = Cocoa.find_class(c"SPUStandardUpdaterController")
+    if loaded && cls is .Some(controller) {
+        .Some(Cocoa.init_updater(Cocoa.alloc(controller), true, .None, .None))
+    } else {
+        log_error("Could not load Sparkle")
+        .None
+    }
+}
+
+// Saved mute state: `mutedUIDs` is a list, `savedVolumes` is UID → element → volume.
+
+priv fn load_muter() -> Muter needs { Cocoa } {
+    let m = Muter {}
+    let uids = Cocoa.get(defaults(), ns("mutedUIDs"))
+    if uids is .Some(list) && Cocoa.is_kind(list, Cocoa.find_class(c"NSArray") ?? list) {
+        for i in 0..Cocoa.count(list) { m.muted_uids.push(text_of(Cocoa.at(list, i))) }
+    }
+    let volumes = Cocoa.get(defaults(), ns("savedVolumes"))
+    if volumes is .Some(devices) && Cocoa.is_kind(devices, Cocoa.find_class(c"NSDictionary") ?? devices) {
+        let keys = Cocoa.all_keys(devices)
+        for i in 0..Cocoa.count(keys) { load_volumes(mut m, devices, Cocoa.at(keys, i)) }
+    }
+    m
+}
+
+priv fn load_volumes(mut m: Muter, devices: Id, uid: Id) needs { Cocoa } {
+    let found = Cocoa.get(devices, uid)
+    let .Some(elements) = found else { return }
+    let keys = Cocoa.all_keys(elements)
+    for i in 0..Cocoa.count(keys) {
+        let key = Cocoa.at(keys, i)
+        let element = std.num.parse_u64(text_of(key)) ?? continue
+        let volume = Cocoa.get(elements, key)
+        if volume is .Some(number) {
+            m.volumes.push(SavedVolume { uid: text_of(uid), element: element.to_u32(), volume: Cocoa.float_value(number) })
+        }
+    }
+}
+
+priv fn save_muter(m: Muter) needs { Cocoa } {
+    let uids = Cocoa.array(Cocoa.ns_array())
+    for uid in m.muted_uids { Cocoa.add_object(uids, ns(uid)) }
+    Cocoa.put(defaults(), uids, ns("mutedUIDs"))
+    let devices = Cocoa.dictionary(Cocoa.ns_dictionary())
+    for saved in m.volumes {
+        let uid = ns(saved.uid)
+        let existing = Cocoa.get(devices, uid)
+        let elements = if existing is .Some(found) { found } else { Cocoa.dictionary(Cocoa.ns_dictionary()) }
+        Cocoa.put(elements, Cocoa.float_number(Cocoa.ns_number(), saved.volume), ns("${saved.element}"))
+        Cocoa.put(devices, elements, uid)
+    }
+    Cocoa.put(defaults(), devices, ns("savedVolumes"))
+}

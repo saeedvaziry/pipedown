@@ -1,0 +1,105 @@
+namespace pipedown
+
+/// A device in memory. `volumes` holds elements 0, 1, ..
+priv struct FakeMic { uid: str, has_switch: bool, muted: bool = false, volumes: Vec<f32> = [] }
+
+priv service Fakes {
+    fn add(move mic: FakeMic);
+    fn muted(id: u32) -> bool;
+    fn level(id: u32, element: u64) -> f32;
+}
+
+/// `id` is the index plus one. The first device is the current input.
+priv layer FakeRoom(): Fakes, Mics {
+    let state: Shared<Mutex<Vec<FakeMic>>> = Shared.new_mutex<Vec<FakeMic>>([])
+    fn add(move mic: FakeMic) { state.with_mutex { mut s => s.push(mic.clone()) } }
+    fn muted(id: u32) -> bool { state.with_mutex { mut s => s[id - 1].muted } }
+    fn level(id: u32, element: u64) -> f32 { state.with_mutex { mut s => s[id - 1].volumes[element] } }
+    fn all() -> Vec<Mic> {
+        state.with_mutex { mut s => [Mic { id: (i + 1).to_u32(), uid: s[i].uid.clone(), name: "" } for i in 0..s.len()] }
+    }
+    fn current() -> Option<Mic> {
+        state.with_mutex { mut s => if s.len() == 0 { .None } else { .Some(Mic { id: 1, uid: s[0].uid.clone(), name: "" }) } }
+    }
+    fn in_use() -> bool { false }
+    fn can_mute(id: u32) -> bool { state.with_mutex { mut s => s[id - 1].has_switch } }
+    fn is_muted(id: u32) -> bool { state.with_mutex { mut s => s[id - 1].muted } }
+    fn set_muted(id: u32, on: bool) -> bool {
+        state.with_mutex { mut s =>
+            s[id - 1].muted = on
+            true
+        }
+    }
+    fn volume_elements(id: u32) -> Vec<u32> {
+        state.with_mutex { mut s => [i.to_u32() for i in 0..s[id - 1].volumes.len()] }
+    }
+    fn volume(id: u32, element: u32) -> Option<f32> {
+        state.with_mutex { mut s => .Some(s[id - 1].volumes[element]) }
+    }
+    fn set_volume(id: u32, element: u32, volume: f32) {
+        state.with_mutex { mut s => s[id - 1].volumes[element] = volume }
+    }
+}
+
+test "mutes and unmutes a device that has a mute switch" {
+    provide { FakeRoom } {
+        Fakes.add(FakeMic { uid: "a", has_switch: true })
+        let m = Muter {}
+        assert m.set(true) && Fakes.muted(1) && m.muted_uids == ["a"]
+        assert m.set(false) && !Fakes.muted(1) && !m.is_active()
+    }
+}
+
+test "without a mute switch, zeroes the volume and restores it" {
+    provide { FakeRoom } {
+        Fakes.add(FakeMic { uid: "a", has_switch: false, volumes: [0.5, 0.0, 0.8] })
+        let m = Muter {}
+        assert m.set(true) && Fakes.level(1, 0) == 0.0 && Fakes.level(1, 2) == 0.0
+        assert m.volumes.len() == 2
+        assert m.set(false) && Fakes.level(1, 0) == 0.5 && Fakes.level(1, 1) == 0.0 && Fakes.level(1, 2) == 0.8
+        assert !m.is_active()
+    }
+}
+
+test "mutes a device that connects while muted" {
+    provide { FakeRoom } {
+        Fakes.add(FakeMic { uid: "a", has_switch: true })
+        let m = Muter {}
+        let _ = m.set(true)
+        Fakes.add(FakeMic { uid: "b", has_switch: true })
+        assert m.apply() && Fakes.muted(2) && m.muted_uids.len() == 2
+    }
+}
+
+test "leaves a mute that something else set, except on the current device" {
+    provide { FakeRoom } {
+        Fakes.add(FakeMic { uid: "a", has_switch: true, muted: true })
+        Fakes.add(FakeMic { uid: "b", has_switch: true, muted: true })
+        let m = Muter {}
+        assert m.set(false) && !Fakes.muted(1) && Fakes.muted(2)
+    }
+}
+
+test "reports failure when the device can be neither muted nor turned down" {
+    provide { FakeRoom } {
+        Fakes.add(FakeMic { uid: "iphone", has_switch: false })
+        let m = Muter {}
+        assert !m.set(true)
+    }
+}
+
+test "keeps the saved volume of a device that is not connected" {
+    provide { FakeRoom } {
+        Fakes.add(FakeMic { uid: "a", has_switch: true })
+        let m = Muter { volumes: [SavedVolume { uid: "gone", element: 0, volume: 0.7 }] }
+        let _ = m.set(false)
+        assert m.volumes.len() == 1 && m.is_active()
+    }
+}
+
+test "reports failure when there is no input device" {
+    provide { FakeRoom } {
+        let m = Muter {}
+        assert !m.set(true)
+    }
+}

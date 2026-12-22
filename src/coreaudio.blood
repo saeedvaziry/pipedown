@@ -1,0 +1,130 @@
+namespace pipedown
+
+/// `AudioObjectPropertyAddress`.
+@derive(Copy) @repr(C)
+pub struct Address { selector: u32, scope: u32, element: u32 }
+
+pub extern service CoreAudio {
+    fn has(object: u32, address: Address) -> bool = "AudioObjectHasProperty";
+    fn is_settable(object: u32, address: Address, mut settable: u8) -> i32 = "AudioObjectIsPropertySettable";
+    fn size(object: u32, address: Address, spec_size: u32, spec: u64, mut size: u32) -> i32 = "AudioObjectGetPropertyDataSize";
+    fn get_ids(object: u32, address: Address, spec_size: u32, spec: u64, mut size: u32, @ptr mut out: [u32]) -> i32 = "AudioObjectGetPropertyData";
+    fn get_u32(object: u32, address: Address, spec_size: u32, spec: u64, mut size: u32, mut out: u32) -> i32 = "AudioObjectGetPropertyData";
+    fn get_f32(object: u32, address: Address, spec_size: u32, spec: u64, mut size: u32, mut out: f32) -> i32 = "AudioObjectGetPropertyData";
+    fn get_ref(object: u32, address: Address, spec_size: u32, spec: u64, mut size: u32, mut out: u64) -> i32 = "AudioObjectGetPropertyData";
+    fn set_u32(object: u32, address: Address, spec_size: u32, spec: u64, size: u32, mut value: u32) -> i32 = "AudioObjectSetPropertyData";
+    fn set_f32(object: u32, address: Address, spec_size: u32, spec: u64, size: u32, mut value: f32) -> i32 = "AudioObjectSetPropertyData";
+    fn create_reader(device: u32, reader: std.ffi.CFn<fn() -> i32>, context: u64, mut id: u64) -> i32 = "AudioDeviceCreateIOProcID";
+    fn destroy_reader(device: u32, id: u64) -> i32 = "AudioDeviceDestroyIOProcID";
+    fn start_reader(device: u32, id: u64) -> i32 = "AudioDeviceStart";
+    fn stop_reader(device: u32, id: u64) -> i32 = "AudioDeviceStop";
+    fn get_alert(property: u32, spec_size: u32, spec: u64, mut size: u32, mut volume: f32) -> i32 = "AudioServicesGetProperty";
+    fn set_alert(property: u32, spec_size: u32, spec: u64, size: u32, mut volume: f32) -> i32 = "AudioServicesSetProperty";
+}
+
+/// The number that CoreAudio headers write as `'abcd'`.
+priv fn code(text: str) -> u32 {
+    let out: u32 = 0
+    for i in 0..text.len() { out = out << 8 | text.byte(i).to_u32() }
+    out
+}
+
+priv const SYSTEM: u32 = 1
+
+priv fn global(selector: str) -> Address { Address { selector: code(selector), scope: code("glob"), element: 0 } }
+priv fn input(selector: str, element: u32) -> Address { Address { selector: code(selector), scope: code("inpt"), element } }
+
+priv fn ids(object: u32, address: Address) -> Vec<u32> needs { CoreAudio } {
+    let size: u32 = 0
+    if CoreAudio.size(object, address, 0, 0, mut size) != 0 || size == 0 { return [] }
+    let out: Vec<u32> = Vec.filled(size.to_u64() / 4, 0)
+    if CoreAudio.get_ids(object, address, 0, 0, mut size, mut out) != 0 { return [] }
+    out.truncate(size.to_u64() / 4)
+    out
+}
+
+priv fn number(object: u32, address: Address) -> Option<u32> needs { CoreAudio } {
+    let size: u32 = 4
+    let out: u32 = 0
+    if CoreAudio.get_u32(object, address, 0, 0, mut size, mut out) == 0 { .Some(out) } else { .None }
+}
+
+priv fn string(object: u32, selector: str) -> Option<str> needs { CoreAudio, Cocoa } {
+    let size: u32 = 8
+    let out: u64 = 0
+    if CoreAudio.get_ref(object, global(selector), 0, 0, mut size, mut out) != 0 || out == 0 { return .None }
+    let string = Id { raw: out }
+    let text = text_of(string)
+    Cocoa.release(string)
+    .Some(text)
+}
+
+priv fn settable(object: u32, address: Address) -> bool needs { CoreAudio } {
+    if !CoreAudio.has(object, address) { return false }
+    let out: u8 = 0
+    CoreAudio.is_settable(object, address, mut out) == 0 && out != 0
+}
+
+/// `None` if the device is unknown or has no input.
+priv fn mic(id: u32) -> Option<Mic> needs { CoreAudio, Cocoa } {
+    if id == 0 || ids(id, input("stm#", 0)).len() == 0 { return .None }
+    let uid = string(id, "uid ")
+    let name = string(id, "lnam")
+    match uid {
+        .Some(text) => .Some(Mic { id, uid: text.clone(), name: name ?? "Microphone" })
+        .None => .None
+    }
+}
+
+/// Whether the audio process `process` is another app that is reading a microphone.
+priv fn is_reader(process: u32) -> bool needs { CoreAudio, Cocoa } {
+    if !(number(process, global("piri")) is .Some(running) && running == 1) { return false }
+    let own = Cocoa.getpid().to_u32()
+    if !(number(process, global("ppid")) is .Some(pid) && pid != own) { return false }
+    // These listen all the time and are not a call.
+    let bundle = string(process, "pbid") ?? ""
+    bundle != "com.apple.CoreSpeech" && bundle != "com.apple.corespeechd"
+}
+
+pub layer Mics.System: Mics needs { CoreAudio, Cocoa } {
+    fn all() -> Vec<Mic> {
+        let out: Vec<Mic> = []
+        for id in ids(SYSTEM, global("dev#")) {
+            if number(id, global("tran")) is .Some(kind) && kind == code("grup") { continue }
+            if mic(id) is .Some(found) { out.push(found.clone()) }
+        }
+        out
+    }
+    fn current() -> Option<Mic> {
+        let id = number(SYSTEM, global("dIn "))
+        if id is .Some(found) { mic(found) } else { .None }
+    }
+    fn in_use() -> bool {
+        for process in ids(SYSTEM, global("prs#")) {
+            if is_reader(process) { return true }
+        }
+        false
+    }
+    fn can_mute(id: u32) -> bool { settable(id, input("mute", 0)) }
+    fn is_muted(id: u32) -> bool { number(id, input("mute", 0)) is .Some(on) && on == 1 }
+    fn set_muted(id: u32, on: bool) -> bool {
+        let value: u32 = if on { 1 } else { 0 }
+        CoreAudio.set_u32(id, input("mute", 0), 0, 0, 4, mut value) == 0
+    }
+    fn volume_elements(id: u32) -> Vec<u32> {
+        let out: Vec<u32> = []
+        for element in 0u32..9 {
+            if settable(id, input("volm", element)) { out.push(element) }
+        }
+        out
+    }
+    fn volume(id: u32, element: u32) -> Option<f32> {
+        let size: u32 = 4
+        let out: f32 = 0.0
+        if CoreAudio.get_f32(id, input("volm", element), 0, 0, mut size, mut out) == 0 { .Some(out) } else { .None }
+    }
+    fn set_volume(id: u32, element: u32, volume: f32) {
+        let value = volume
+        let _ = CoreAudio.set_f32(id, input("volm", element), 0, 0, 4, mut value)
+    }
+}

@@ -1,0 +1,29 @@
+namespace pipedown
+
+/// The log message that means an app could not handle an AirPods mute press.
+pub const PRESS_MESSAGE: str = "Mute Control: toggleInputMute returned with error"
+
+/// Whether one line of `log stream --style ndjson` is a press. The first line of its output
+/// repeats the predicate and is not JSON.
+pub fn is_press(line: [u8]) -> bool {
+    try {
+        let message = std.json.Cursor.new(line).opt_str("eventMessage")?
+        message is .Some(text) && text.starts_with(PRESS_MESSAGE)
+    } catch {
+        std.json.Bad { .. } => false
+    }
+}
+
+/// Takes the complete lines out of `buffer` and counts the presses in them.
+pub fn take_presses(mut buffer: std.bytes.Bytes) -> u64 {
+    let presses: u64 = 0
+    let start: u64 = 0
+    for i in 0..buffer.len() {
+        if buffer.view_of()[i] == '\n' {
+            if is_press(buffer.view_range(start, i)) { presses += 1 }
+            start = i + 1
+        }
+    }
+    buffer.consume(start)
+    presses
+}

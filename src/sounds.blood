@@ -1,0 +1,68 @@
+namespace pipedown
+
+/// Mute and unmute sounds. They play as normal audio, so alert volume does not change them.
+@derive(Copy)
+pub struct Sounds { mute: Option<Id>, unmute: Option<Id> }
+
+pub fn Sounds.new() -> Sounds needs { Cocoa } {
+    Sounds { mute: player(660.0, 440.0), unmute: player(440.0, 660.0) }
+}
+
+pub fn Sounds.play(s: Sounds, muted: bool) needs { Cocoa } {
+    let chosen = if muted { s.mute } else { s.unmute }
+    if chosen is .Some(sound) {
+        Cocoa.set_time(sound, 0.0)
+        let _ = Cocoa.play(sound)
+    }
+}
+
+priv fn player(first: f64, second: f64) -> Option<Id> needs { Cocoa } {
+    let wav = tones(first, second)
+    let data = Cocoa.data(Cocoa.ns_data(), wav, wav.len())
+    let error: u64 = 0
+    let out = Cocoa.init_player(Cocoa.alloc(Cocoa.av_player()), data, mut error)
+    if out is .Some(sound) { let _ = Cocoa.prepare(sound) }
+    out
+}
+
+// The Mac's alert volume is off during a call, which silences the macOS "failed" chime.
+//
+// The chime starts about 2 ms after the press, so it cannot be silenced on its own. The old
+// volume is saved to the user defaults, so a crash during a call can be undone at the next launch.
+
+priv const SAVED_ALERT: str = "savedAlertVolume"
+
+/// Alert volume, 0 to 1. Apple does not document this property ID, 'ssvl'.
+priv const ALERT_PROPERTY: u32 = 0x7373766C
+
+pub fn silence_alerts() needs { Cocoa, CoreAudio } {
+    if Cocoa.get(defaults(), ns(SAVED_ALERT)) is .Some(_) { return }
+    let volume = alert_volume() ?? 0.0
+    if !(volume > 0.0) { return }
+    Cocoa.put(defaults(), Cocoa.float_number(Cocoa.ns_number(), volume), ns(SAVED_ALERT))
+    set_alert_volume(0.0)
+    log("Alert volume off")
+}
+
+pub fn restore_alerts() needs { Cocoa, CoreAudio } {
+    let saved = Cocoa.get(defaults(), ns(SAVED_ALERT))
+    if saved is .Some(number) {
+        // If it is not zero, the user changed it during the call. Keep that.
+        let now = alert_volume() ?? 1.0
+        if now == 0.0 { set_alert_volume(Cocoa.float_value(number)) }
+        Cocoa.remove(defaults(), ns(SAVED_ALERT))
+        log("Alert volume restored")
+    }
+}
+
+priv fn alert_volume() -> Option<f32> needs { CoreAudio } {
+    let size: u32 = 4
+    let out: f32 = 0.0
+    if CoreAudio.get_alert(ALERT_PROPERTY, 0, 0, mut size, mut out) == 0 { .Some(out) } else { .None }
+}
+
+priv fn set_alert_volume(volume: f32) needs { Cocoa, CoreAudio } {
+    let value = volume
+    let status = CoreAudio.set_alert(ALERT_PROPERTY, 0, 0, 4, mut value)
+    if status != 0 { log_error("Could not set the alert volume: $status") }
+}

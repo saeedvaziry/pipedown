@@ -86,6 +86,17 @@ jobs:
           fi
           echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
 
+      - name: Install the toolchain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          brew install mise
+          mise trust
+          mise install
+
+      - name: Test
+        run: mise exec -- blood test
+
       - name: Build and sign
         run: scripts/build-app.sh
 
@@ -126,7 +137,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/appcast"
           cp "dist/$ZIP" "$RUNNER_TEMP/appcast/"
-          printf '%s' "$SPARKLE_PRIVATE_ED_KEY" | .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
+          printf '%s' "$SPARKLE_PRIVATE_ED_KEY" | "$(mise where github:sparkle-project/Sparkle)/bin/generate_appcast" \
             --ed-key-file - \
             --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
             --link "https://github.com/$GITHUB_REPOSITORY" \

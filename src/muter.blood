@@ -1,0 +1,96 @@
+namespace pipedown
+
+/// An input device. `uid` stays the same when the device reconnects, `id` does not.
+pub struct Mic { id: u32, uid: str, name: str }
+
+/// What the muter needs from CoreAudio. Tests replace it with devices in memory.
+pub service Mics {
+    fn all() -> Vec<Mic>;
+    fn current() -> Option<Mic>;
+    /// Whether an app other than this one is reading a microphone now.
+    fn in_use() -> bool;
+    fn can_mute(id: u32) -> bool;
+    fn is_muted(id: u32) -> bool;
+    fn set_muted(id: u32, on: bool) -> bool;
+    /// The elements whose input volume can be set.
+    fn volume_elements(id: u32) -> Vec<u32>;
+    fn volume(id: u32, element: u32) -> Option<f32>;
+    fn set_volume(id: u32, element: u32, volume: f32);
+}
+
+/// The original volume of one element of a device that has no mute switch.
+pub struct SavedVolume { uid: str, element: u32, volume: f32 }
+
+/// Mutes every input device at the hardware (HAL) level, so all apps get silence.
+///
+/// `muted_uids` and `volumes` are what this app changed. `app.blood` saves them, so a crash
+/// while muted can be undone at the next launch.
+pub struct Muter {
+    muted: bool = false
+    muted_uids: Vec<str> = []
+    volumes: Vec<SavedVolume> = []
+}
+
+/// Returns true if the current input device ended up in the requested state.
+pub fn Muter.set(mut m: Muter, mute: bool) -> bool needs { Mics } {
+    m.muted = mute
+    m.apply()
+}
+
+/// Whether this app has muted something, or must still undo a mute.
+pub fn Muter.is_active(m: Muter) -> bool {
+    m.muted || m.muted_uids.len() > 0 || m.volumes.len() > 0
+}
+
+/// Applies the state to every device. Also covers devices that were connected later or changed
+/// by another app.
+pub fn Muter.apply(mut m: Muter) -> bool needs { Mics } {
+    let current = Mics.current()
+    let current_uid: str = if current is .Some(mic) { mic.uid.clone() } else { "" }
+    let mics = Mics.all()
+    for mic in mics {
+        if m.muted { silence(mut m, mic) } else { restore(mut m, mic, mic.uid == current_uid) }
+    }
+    if current is .Some(mic) { is_silent(mic.id) == m.muted } else { false }
+}
+
+priv fn is_silent(id: u32) -> bool needs { Mics } {
+    if Mics.is_muted(id) { return true }
+    let elements = Mics.volume_elements(id)
+    for element in elements {
+        let volume = Mics.volume(id, element)
+        if !(volume is .Some(v) && v == 0.0) { return false }
+    }
+    elements.len() > 0
+}
+
+priv fn silence(mut m: Muter, mic: Mic) needs { Mics } {
+    if is_silent(mic.id) { return }
+    if Mics.can_mute(mic.id) && Mics.set_muted(mic.id, true) && Mics.is_muted(mic.id) {
+        if !m.muted_uids.contains(mic.uid) { m.muted_uids.push(mic.uid.clone()) }
+        return
+    }
+    // No working mute switch: set the input volume to zero instead.
+    for element in Mics.volume_elements(mic.id) {
+        let volume = Mics.volume(mic.id, element)
+        if volume is .Some(v) && v > 0.0 { save_volume(mut m, mic.uid, element, v) }
+        Mics.set_volume(mic.id, element, 0.0)
+    }
+}
+
+priv fn save_volume(mut m: Muter, uid: str, element: u32, volume: f32) {
+    m.volumes.retain { s => s.element != element || s.uid != uid }
+    m.volumes.push(SavedVolume { uid: uid.clone(), element, volume })
+}
+
+/// `force` also clears a mute that something else set, so "unmuted" is true for the mic in use.
+priv fn restore(mut m: Muter, mic: Mic, force: bool) needs { Mics } {
+    if force || m.muted_uids.contains(mic.uid) {
+        if Mics.can_mute(mic.id) { let _ = Mics.set_muted(mic.id, false) }
+        m.muted_uids.retain { uid => uid != mic.uid }
+    }
+    for saved in m.volumes {
+        if saved.uid == mic.uid { Mics.set_volume(mic.id, saved.element, saved.volume) }
+    }
+    m.volumes.retain { s => s.uid != mic.uid }
+}

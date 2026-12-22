@@ -1,0 +1,89 @@
+namespace pipedown
+
+/// Detects AirPods mute presses that the app using the microphone could not handle.
+///
+/// macOS offers each press to the app that is recording. If that app has no mute support,
+/// `audioaccessoryd` logs an error and drops the press. There is no public API for this,
+/// so this follows the system log for that one message.
+///
+/// Opening the microphone here to receive the press directly does not work: when two apps
+/// record at the same time, macOS gives the press to neither. See `Blocker`.
+pub struct Watcher { stream: Option<Stream> = .None, buffer: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// A running `log stream` process.
+@derive(Copy)
+priv struct Stream { task: Id, pipe: Id, source: Id, descriptor: i32 }
+
+pub fn Watcher.is_running(w: Watcher) -> bool needs { Cocoa } {
+    if w.stream is .Some(stream) { Cocoa.is_running(stream.task) } else { false }
+}
+
+/// Does nothing if already running. Starts again if the log process ended. When there is output,
+/// `log_output` in `main.blood` gets `context` on the main queue.
+pub fn Watcher.start(mut w: Watcher, context: Id) needs { Cocoa, Callbacks } {
+    if w.is_running() { return }
+    w.stop()
+    let arguments = Cocoa.array(Cocoa.ns_array())
+    for word in ["stream", "--style", "ndjson", "--predicate"] { Cocoa.add_object(arguments, ns(word)) }
+    Cocoa.add_object(arguments, ns("process == \"audioaccessoryd\" AND eventMessage BEGINSWITH \"$PRESS_MESSAGE\""))
+
+    let task = make(Cocoa.ns_task())
+    let pipe = Cocoa.retain(Cocoa.pipe(Cocoa.ns_pipe()))
+    let nothing = Cocoa.null_device(Cocoa.ns_file())
+    Cocoa.set_executable(task, Cocoa.file_url(Cocoa.ns_url(), ns("/usr/bin/log")))
+    Cocoa.set_arguments(task, arguments)
+    Cocoa.set_stdin(task, nothing)
+    Cocoa.set_stdout(task, pipe)
+    Cocoa.set_stderr(task, nothing)
+    let error: u64 = 0
+    if !Cocoa.launch(task, mut error) {
+        log_error("Could not start the log stream: ${error_of(error)}")
+        Cocoa.release(task)
+        Cocoa.release(pipe)
+        return
+    }
+
+    let descriptor = Cocoa.descriptor(Cocoa.read_end(pipe))
+    let source = Cocoa.source_create(Cocoa.read_events(), descriptor.to_u64(), 0, Cocoa.main_queue())
+    Cocoa.source_set_context(source, .Some(context))
+    Cocoa.source_on_event(source, Callbacks.log_output())
+    Cocoa.source_on_cancel(source, Callbacks.close_pipe())
+    Cocoa.source_resume(source)
+    w.stream = .Some(Stream { task, pipe, source, descriptor })
+    log("Watching for presses")
+}
+
+pub fn Watcher.stop(mut w: Watcher) needs { Cocoa } {
+    if w.stream is .Some(stream) {
+        if Cocoa.is_running(stream.task) { Cocoa.terminate_task(stream.task) }
+        Cocoa.release(stream.task)
+        // The pipe must stay open until the source has let go of it.
+        Cocoa.source_set_context(stream.source, .Some(stream.pipe))
+        Cocoa.source_cancel(stream.source)
+        Cocoa.source_release(stream.source)
+        log("Stopped watching")
+    }
+    w.stream = .None
+    w.buffer.clear()
+}
+
+@c_fn("pipedown_close_pipe")
+pub fn close_pipe(pipe: Option<Id>) {
+    provide { Cocoa } {
+        if pipe is .Some(open) { Cocoa.release(open) }
+    }
+}
+
+/// Reads the output that is waiting and returns the number of presses in it.
+pub fn Watcher.read_presses(mut w: Watcher) -> u64 needs { Cocoa } {
+    let descriptor: i32 = if w.stream is .Some(stream) { stream.descriptor } else { return 0 }
+    let chunk: Vec<u8> = Vec.zeroed_u8(16384)
+    let size = Cocoa.read(descriptor, mut chunk)
+    if size <= 0 {
+        // The process ended. The next tick starts a new one.
+        w.stop()
+        return 0
+    }
+    w.buffer.push_bytes(chunk.view_of()[..size.to_u64()])
+    take_presses(mut w.buffer)
+}

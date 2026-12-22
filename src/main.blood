@@ -1,0 +1,123 @@
+namespace pipedown
+
+/// The addresses of the functions below that the system calls.
+pub extern service Callbacks {
+    @c_symbol("pipedown_launched") fn launched() -> std.ffi.CFn<fn(Id, u64, u64) -> ()>;
+    @c_symbol("pipedown_terminating") fn terminating() -> std.ffi.CFn<fn(Id, u64, u64) -> ()>;
+    @c_symbol("pipedown_reopened") fn reopened() -> std.ffi.CFn<fn(Id, u64, u64, bool) -> bool>;
+    @c_symbol("pipedown_menu_opened") fn menu_opened() -> std.ffi.CFn<fn(Id, u64, Id) -> ()>;
+    @c_symbol("pipedown_chosen") fn chosen() -> std.ffi.CFn<fn(Id, u64, Id) -> ()>;
+    @c_symbol("pipedown_tick") fn tick() -> std.ffi.CFn<fn(Id, u64, u64) -> ()>;
+    @c_symbol("pipedown_hide_hud") fn hide_hud() -> std.ffi.CFn<fn(Id, u64, u64) -> ()>;
+    @c_symbol("pipedown_log_output") fn log_output() -> std.ffi.CFn<fn(Option<Id>) -> ()>;
+    @c_symbol("pipedown_quit") fn quit() -> std.ffi.CFn<fn(Option<Id>) -> ()>;
+    @c_symbol("pipedown_close_pipe") fn close_pipe() -> std.ffi.CFn<fn(Option<Id>) -> ()>;
+    @c_symbol("pipedown_draw_mask") fn draw_mask() -> std.ffi.CFn<fn(u64) -> bool>;
+    @c_symbol("pipedown_ignore_audio") fn ignore_audio() -> std.ffi.CFn<fn() -> i32>;
+    @c_symbol("pipedown_permission") fn permission() -> std.ffi.CFn<fn(u64, bool) -> ()>;
+}
+
+pub fn main() {
+    provide { Cocoa, Callbacks, std.Unsafe } {
+        let pool = Cocoa.pool_push()
+        let app = Cocoa.shared_application(Cocoa.ns_application())
+        let delegate = make(delegate_class())
+        let state = std.hot.box_new<App>(App.new(delegate))
+        let _ = Cocoa.set_ivar(delegate, c"state", state)
+        Cocoa.set_delegate(app, delegate)
+        let _ = Cocoa.set_activation_policy(app, 1) // Accessory: no Dock icon.
+        quit_on_signal(15)
+        quit_on_signal(2)
+        Cocoa.pool_pop(pool)
+        Cocoa.run(app)
+    }
+}
+
+/// The class whose one object is the delegate of the app and its menu, and the target of its
+/// timers and menu items. Its `state` is the handle of the `App`.
+priv fn delegate_class() -> Id needs { Cocoa, Callbacks } {
+    let cls = Cocoa.new_class(Cocoa.ns_object(), c"PipeDownDelegate", 0)
+    let _ = Cocoa.add_ivar(cls, c"state", 8, 3, c"^v")
+    let _ = Cocoa.add_method(cls, Cocoa.sel(c"applicationDidFinishLaunching:"), Callbacks.launched().raw(), c"v@:@")
+    let _ = Cocoa.add_method(cls, Cocoa.sel(c"applicationWillTerminate:"), Callbacks.terminating().raw(), c"v@:@")
+    let _ = Cocoa.add_method(cls, Cocoa.sel(c"applicationShouldHandleReopen:hasVisibleWindows:"), Callbacks.reopened().raw(), c"c@:@c")
+    let _ = Cocoa.add_method(cls, Cocoa.sel(c"menuNeedsUpdate:"), Callbacks.menu_opened().raw(), c"v@:@")
+    let _ = Cocoa.add_method(cls, Cocoa.sel(c"choose:"), Callbacks.chosen().raw(), c"v@:@")
+    let _ = Cocoa.add_method(cls, Cocoa.sel(c"tick:"), Callbacks.tick().raw(), c"v@:@")
+    let _ = Cocoa.add_method(cls, Cocoa.sel(c"hideHud:"), Callbacks.hide_hud().raw(), c"v@:@")
+    Cocoa.register_class(cls)
+    cls
+}
+
+/// Quits normally on signal `number`, so microphones and the alert volume are restored.
+priv fn quit_on_signal(number: i32) needs { Cocoa, Callbacks } {
+    let _ = Cocoa.signal(number, 1) // SIG_IGN
+    let source = Cocoa.source_create(Cocoa.signal_events(), number.to_u64(), 0, Cocoa.main_queue())
+    Cocoa.source_on_event(source, Callbacks.quit())
+    Cocoa.source_resume(source)
+}
+
+/// Lends the app state to one event. An event that arrives while another is being handled is
+/// dropped: the next tick or log line makes up for it.
+priv fn send(delegate: Id, event: Event) needs { Cocoa, CoreAudio, Mics, Callbacks, std.Unsafe } {
+    let state: u64 = 0
+    let _ = Cocoa.get_ivar(delegate, c"state", mut state)
+    let pool = Cocoa.pool_push()
+    if std.hot.try_box_take<App>(state) is .Some(app) {
+        app.handle(event)
+        std.hot.box_put<App>(state, move app)
+    }
+    Cocoa.pool_pop(pool)
+}
+
+@c_fn("pipedown_launched")
+pub fn on_launched(this: Id, command: u64, notification: u64) {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } { send(this, .Launched) }
+}
+
+@c_fn("pipedown_terminating")
+pub fn on_terminating(this: Id, command: u64, notification: u64) {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } { send(this, .Terminating) }
+}
+
+@c_fn("pipedown_reopened")
+pub fn on_reopened(this: Id, command: u64, app: u64, has_windows: bool) -> bool {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } { send(this, .Reopened) }
+    false
+}
+
+@c_fn("pipedown_menu_opened")
+pub fn on_menu_opened(this: Id, command: u64, menu: Id) {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } { send(this, .MenuOpened(menu)) }
+}
+
+@c_fn("pipedown_chosen")
+pub fn on_chosen(this: Id, command: u64, item: Id) {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } {
+        let tag = Cocoa.tag(item)
+        if tag == QUIT { quit_app() } else { send(this, .Chosen(tag)) }
+    }
+}
+
+@c_fn("pipedown_tick")
+pub fn on_tick(this: Id, command: u64, timer: u64) {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } { send(this, .Tick) }
+}
+
+@c_fn("pipedown_hide_hud")
+pub fn on_hide_hud(this: Id, command: u64, timer: u64) {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } { send(this, .HideHud) }
+}
+
+@c_fn("pipedown_log_output")
+pub fn on_log_output(delegate: Option<Id>) {
+    provide { Cocoa, CoreAudio, Mics.System, Callbacks, std.Unsafe } {
+        if delegate is .Some(this) { send(this, .LogOutput) }
+    }
+}
+
+@c_fn("pipedown_quit")
+pub fn on_quit_signal(context: Option<Id>) { provide { Cocoa } { quit_app() } }
+
+/// Calls `on_terminating` before it exits, so no event may hold the app state here.
+priv fn quit_app() needs { Cocoa } { Cocoa.terminate(Cocoa.shared_application(Cocoa.ns_application()), .None) }
