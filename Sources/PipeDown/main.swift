@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var watcher = PressWatcher { [weak self] in self?.toggle() }
     private let hud = HUD()
     private let bannerBlocker = BannerBlocker()
+    private let sounds = MuteSounds()
+    private let alertSilencer = AlertSilencer()
     /// Local builds have no update key, so they do not check for updates.
     private let updater: SPUStandardUpdaterController? = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") == nil
         ? nil
@@ -27,8 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "hideBanner") }
     }
 
+    /// Off by default, because it silences all macOS alert sounds during calls.
+    private var usesOwnSounds: Bool {
+        get { UserDefaults.standard.bool(forKey: "ownSounds") }
+        set { UserDefaults.standard.set(newValue, forKey: "ownSounds") }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        muter.refresh() // Undo a mute left behind by a crash.
+        // Undo what a crash left behind.
+        muter.refresh()
+        alertSilencer.stop()
         updateIcon()
         if hidesBanner { BannerBlocker.requestPermission() }
 
@@ -46,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        alertSilencer.stop()
         bannerBlocker.stop()
         watcher.stop()
         if muter.isMuted { muter.set(false) }
@@ -64,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ok = muter.set(mute)
         log.notice("Set muted=\(mute) ok=\(ok)")
         showState(ok: ok)
+        if ok, usesOwnSounds { sounds.play(muted: mute) }
     }
 
     private func showState(ok: Bool) {
@@ -86,12 +98,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let started = micUsers.isEmpty && !users.isEmpty
         micUsers = users
         if users.isEmpty {
+            alertSilencer.stop()
             bannerBlocker.stop()
             watcher.stop()
             return
         }
         watcher.start()
         if hidesBanner { bannerBlocker.start() } else { bannerBlocker.stop() }
+        if usesOwnSounds { alertSilencer.start() } else { alertSilencer.stop() }
         if started, muter.isMuted { showState(ok: true) } // A new call began while muted.
     }
 
@@ -126,6 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let banner = add(menu, "Hide macOS Mic Banner", #selector(toggleBanner))
         banner.state = hidesBanner && BannerBlocker.isAllowed ? .on : .off
         banner.toolTip = "Opens the microphone during calls, so macOS does not show “Cannot Control Mic with AirPods”. No audio is kept."
+        let ownSounds = add(menu, "Use PipeDown Sounds", #selector(toggleSounds))
+        ownSounds.state = usesOwnSounds ? .on : .off
+        ownSounds.toolTip = "Plays its own mute sounds instead of the macOS “failed” chime. Other alert sounds are silent during calls."
         add(menu, "Open at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
         add(menu, "Hide Menu Bar Icon", #selector(hideIcon)).toolTip = "Open PipeDown again to bring it back."
         menu.addItem(.separator())
@@ -153,6 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
             }
         }
+        tick()
+    }
+
+    @objc private func toggleSounds() {
+        usesOwnSounds.toggle()
+        if usesOwnSounds { sounds.play(muted: muter.isMuted) }
         tick()
     }
 

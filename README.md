@@ -19,7 +19,7 @@ Needs macOS 14 or later and an administrator account. Allow microphone access wh
 ## Good to know
 
 - The button mutes only while an app is using the mic. At other times it is play/pause.
-- macOS still plays its "failed" sound when you press.
+- macOS plays its "failed" chime when you press. To replace it, turn on **Use PipeDown Sounds** in the menu. This also silences other alert sounds during calls.
 - An iPhone used as a microphone cannot be muted.
 - If you hide the menu bar icon, open the app again to bring it back.
 
