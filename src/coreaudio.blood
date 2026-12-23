@@ -81,9 +81,7 @@ priv fn is_reader(process: u32) -> bool needs { CoreAudio, Cocoa } {
     if !(number(process, global("piri")) is .Some(running) && running == 1) { return false }
     let own = Cocoa.getpid().to_u32()
     if !(number(process, global("ppid")) is .Some(pid) && pid != own) { return false }
-    // These listen all the time and are not a call.
-    let bundle = string(process, "pbid") ?? ""
-    bundle != "com.apple.CoreSpeech" && bundle != "com.apple.corespeechd"
+    can_be_call(string(process, "pbid") ?? "")
 }
 
 pub layer Mics.System: Mics needs { CoreAudio, Cocoa } {

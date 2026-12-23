@@ -103,3 +103,10 @@ test "reports failure when there is no input device" {
         assert !m.set(true)
     }
 }
+
+test "speech services and dictation are not calls, other apps are" {
+    assert !can_be_call("com.apple.corespeechd")
+    assert !can_be_call("com.saeed.vtt")
+    assert can_be_call("us.zoom.xos")
+    assert can_be_call("")
+}

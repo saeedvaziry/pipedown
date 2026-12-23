@@ -7,7 +7,7 @@ pub struct Mic { id: u32, uid: str, name: str }
 pub service Mics {
     fn all() -> Vec<Mic>;
     fn current() -> Option<Mic>;
-    /// Whether an app other than this one is reading a microphone now.
+    /// Whether an app other than this one is reading a microphone now. See `can_be_call`.
     fn in_use() -> bool;
     fn can_mute(id: u32) -> bool;
     fn is_muted(id: u32) -> bool;
@@ -16,6 +16,15 @@ pub service Mics {
     fn volume_elements(id: u32) -> Vec<u32>;
     fn volume(id: u32, element: u32) -> Option<f32>;
     fn set_volume(id: u32, element: u32, volume: f32);
+}
+
+/// Whether the app with bundle ID `bundle` may be in a call when it reads a microphone.
+///
+/// The Apple services listen all the time. VTT is a dictation app that opens the microphone for
+/// a few seconds at a time. If `Blocker` joins in, AirPods stay in call mode for about 2 s after
+/// it lets go, and VTT hangs if it is triggered again in that time.
+pub fn can_be_call(bundle: str) -> bool {
+    bundle != "com.apple.CoreSpeech" && bundle != "com.apple.corespeechd" && bundle != "com.saeed.vtt"
 }
 
 /// The original volume of one element of a device that has no mute switch.
